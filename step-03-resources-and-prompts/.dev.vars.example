@@ -1,0 +1,3 @@
+# Step 01 needs no secrets. Copy this file to .dev.vars when a later
+# step adds one, and put the real value only in .dev.vars, never here.
+# EXAMPLE_KEY=put-the-real-value-in-.dev.vars-only
