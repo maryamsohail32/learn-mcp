@@ -1,0 +1,14 @@
+# Step 04 secrets. Copy this file to .dev.vars for local runs, and set
+# the same values with `wrangler secret put` for the deployed Worker.
+# Never commit the real values: .dev.vars is git-ignored.
+#
+# BETTER_AUTH_SECRET: a long random string for signing tokens.
+#   Make one with: openssl rand -hex 32
+#   Set it locally in .dev.vars and in production with:
+#   npx wrangler secret put BETTER_AUTH_SECRET
+BETTER_AUTH_SECRET=REPLACE_WITH_YOUR_SECRET_HERE
+# BETTER_AUTH_URL: the base URL of this Worker.
+#   Locally: http://localhost:8787
+#   In production it is already set in wrangler.jsonc vars, so this
+#   line is only for local runs.
+BETTER_AUTH_URL=http://localhost:8787

@@ -1,0 +1,28 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"compatibility_date": "2026-11-29",
+	"d1_databases": [
+		{
+			"binding": "AUTH_DB",
+			"database_id": "b9ee61e7-ad07-4684-bba8-a1061ecdc2aa",
+			"database_name": "learn-mcp-step-04-auth"
+		},
+		{
+			"binding": "learn_mcp_step_04_auth",
+			"database_name": "learn-mcp-step-04-auth",
+			"database_id": "b9ee61e7-ad07-4684-bba8-a1061ecdc2aa",
+			"remote": true
+		}
+	],
+	"kv_namespaces": [
+		{
+			"binding": "NOTES",
+			"id": "70a2ab1c4d04461fad31599f0c07e6e5"
+		}
+	],
+	"main": "src/index.ts",
+	"name": "learn-mcp-step-04",
+	"vars": {
+		"BETTER_AUTH_URL": "https://learn-mcp-step-04.maryamsohail.workers.dev"
+	}
+}
