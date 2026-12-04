@@ -2,7 +2,7 @@
 
 Live MCP URL: https://learn-mcp-step-04.maryamsohail.workers.dev/mcp
 
-Defence video: (paste the link here after recording)
+Defence video: https://youtu.be/yuAIsw3uOWM
 
 ## What this step does
 
