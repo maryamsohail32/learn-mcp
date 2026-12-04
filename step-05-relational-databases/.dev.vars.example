@@ -1,0 +1,21 @@
+# Step 05 secrets. Copy this file to .dev.vars for local runs, and set
+# the same values with `wrangler secret put` for the deployed Worker.
+# Never commit the real values: .dev.vars is git-ignored.
+#
+# BETTER_AUTH_SECRET: the signing secret for Better Auth (same idea as
+# step 04; make a fresh one, do not reuse step 04's).
+#   Make one with: openssl rand -hex 32
+#   Set it locally in .dev.vars and in production with:
+#   npx wrangler secret put BETTER_AUTH_SECRET
+BETTER_AUTH_SECRET=<redacted>
+# DATABASE_URL: the Neon connection string for the step-05 branch.
+#   Copy it from the Neon console (Connection string, pooled connection).
+#   It looks like: postgresql://neondb_owner:***@ep-xxx-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require
+#   Set it locally in .dev.vars and in production with:
+#   npx wrangler secret put DATABASE_URL
+DATABASE_URL=postgresql://neondb_owner:YOUR_PASSWORD@YOUR_ENDPOINT-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require
+# BETTER_AUTH_URL: the base URL of this Worker.
+#   Locally: http://localhost:8787
+#   In production it is already set in wrangler.jsonc vars, so this
+#   line is only for local runs.
+BETTER_AUTH_URL=http://localhost:8787

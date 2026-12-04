@@ -1,0 +1,40 @@
+{
+  "dependencies": {
+    "@better-auth/cimd": "^1.7.29",
+    "@better-auth/cli": "^1.4.22",
+    "@better-auth/kysely-adapter": "^1.7.29",
+    "@better-auth/mcp": "^1.7.29",
+    "@better-auth/oauth-provider": "^1.7.29",
+    "@modelcontextprotocol/server": "^2.4.0",
+    "agents": "^0.34.1",
+    "better-auth": "^1.7.29",
+    "kysely": "^0.28.20",
+    "kysely-d1": "^0.4.0",
+    "zod": "4.5.4",
+    "@neondatabase/serverless": "^1.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.169.1",
+    "tsx": "^4.20.6",
+    "pg-mem": "^3.0.5"
+  },
+  "name": "learn-mcp-step-05",
+  "private": true,
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev",
+    "typecheck": "wrangler types && tsc",
+    "db:migrate:auth:local": "wrangler d1 execute learn-mcp-step-05-auth --local --file ./db/d1/0001_auth.sql",
+    "db:migrate:auth": "wrangler d1 execute learn-mcp-step-05-auth --remote --file ./db/d1/0001_auth.sql",
+    "db:migrate": "tsx scripts/migrate.ts",
+    "db:seed": "tsx scripts/seed-my-company.ts",
+    "db:generate": "better-auth generate --config ./auth.cli.ts --output ./db/schema.sql"
+  },
+  "type": "module",
+  "version": "1.0.0",
+  "overrides": {
+    "zod": "4.5.4"
+  }
+}
