@@ -1,0 +1,68 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"compatibility_date": "2026-11-29",
+	// The pg driver needs Node built-ins (net, crypto, events), so the
+	// Worker runs with nodejs_compat. Without this flag the deploy
+	// fails when it tries to bundle pg.
+	"compatibility_flags": [
+		"nodejs_compat"
+	],
+	"d1_databases": [
+		{
+			"binding": "AUTH_DB",
+			"database_id": "e3133251-aa9e-464f-935a-3779e70397ce",
+			"database_name": "learn-mcp-step-07-auth"
+		},
+		{
+			"binding": "learn_mcp_step_07_auth",
+			"database_name": "learn-mcp-step-07-auth",
+			"database_id": "e3133251-aa9e-464f-935a-3779e70397ce",
+			"remote": true
+		},
+	],
+	// Hyperdrive, TWICE in this step: one config per tenant database.
+	// The tenant router (src/router.ts) picks the binding from the
+	// company's row in the tenants table (default: HYPERDRIVE).
+	//
+	// HYPERDRIVE: the pooled connection to the SHARED Neon database
+	// (the step-07 branch), as that branch's stockroom_app role:
+	//   npx wrangler hyperdrive create learn-mcp-step-07 --connection-string="<the stockroom_app connection string for the step-07 branch>" --caching-disabled
+	//
+	// HYPERDRIVE_ENTERPRISE: the pooled connection to the DEDICATED
+	// enterprise database (its own Neon project), as THAT database's
+	// own stockroom_app role (a different password from the shared
+	// one, on purpose):
+	//   npx wrangler hyperdrive create learn-mcp-step-07-enterprise --connection-string="<the stockroom_app connection string for the enterprise project>" --caching-disabled
+	//
+	// Paste each printed id below, replacing the placeholders.
+	// Caching must stay OFF for both: a cache that does not see the
+	// company setting could hand one company another company's rows
+	// (book lesson 19.9).
+	"hyperdrive": [
+		{
+			"binding": "HYPERDRIVE",
+			"id": "ae4dbc30ec884fd0909396a24c187e1c"
+		},
+		{
+			"binding": "HYPERDRIVE_ENTERPRISE",
+			"id": "e1a28ce0bbee4d5ea7db211b8e6ea2b1"
+		}
+	],
+	// Workers KV: the company settings cache. Keys are built by
+	// tenantKey (src/tenant.ts) and always start with the company:
+	// org:<orgId>:settings. Create it with:
+	//   npx wrangler kv namespace create SETTINGS_CACHE
+	// and paste the printed id below.
+	"kv_namespaces": [
+		{
+			"binding": "SETTINGS_CACHE",
+			"id": "91f72d4bc10645f1bad7df37d758e0fd",
+			"remote": true
+		}
+	],
+	"main": "src/index.ts",
+	"name": "learn-mcp-step-07",
+	"vars": {
+		"BETTER_AUTH_URL": "https://learn-mcp-step-07.maryamsohail.workers.dev"
+	}
+}
