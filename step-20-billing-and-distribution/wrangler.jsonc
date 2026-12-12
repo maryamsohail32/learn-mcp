@@ -109,6 +109,13 @@
 		//   npx wrangler queues create sales-events-dlq
 		"consumers": [
 			{
+				"queue": "order-imports",
+				"max_batch_size": 5,
+				"max_batch_timeout": 5,
+				"max_retries": 3,
+				"dead_letter_queue": "order-imports-dlq"
+			},
+			{
 				"queue": "sales-events",
 				"max_batch_size": 5,
 				"max_batch_timeout": 5,

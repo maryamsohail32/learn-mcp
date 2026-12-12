@@ -93,6 +93,8 @@ function newEventId(): string {
 }
 
 export interface OrderCreatedInput {
+  /** Optional deterministic id (bulk import rows) so a retried emit dedupes on (org_id, event_id). */
+  event_id?: string;
   order_id: string;
   customer: string;
   total: number;
@@ -117,9 +119,10 @@ export function createEventService(deps: {
   async function record(
     ctx: TenantContext,
     type: EventType,
-    payload: Record<string, unknown>
+    payload: Record<string, unknown>,
+    fixedEventId?: string
   ): Promise<SalesEvent> {
-    const eventId = newEventId();
+    const eventId = fixedEventId ?? newEventId();
     const rows = await data.run((tx) =>
       tx.query(
         `INSERT INTO sales_events (org_id, event_id, event_type, payload, created_by)
@@ -156,7 +159,7 @@ export function createEventService(deps: {
             customer: order.customer,
             total_pkr: order.total,
             order_date: order.order_date,
-          })
+          }, order.event_id)
         );
       } catch (error) {
         notes.push(

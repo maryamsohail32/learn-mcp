@@ -44,6 +44,7 @@ import {
   type ImportMessage,
 } from "../../src/imports";
 import { createReportService, missingReportWorkflow } from "../../src/reports";
+import { createEventService, memoryEventQueue } from "../../src/events";
 import { buildServer, type ServerDeps } from "../../src/index";
 import { runMigrations } from "../../scripts/migrate";
 import { COPY_STATEMENTS } from "../../scripts/seed-my-company";
@@ -196,7 +197,16 @@ async function main(): Promise<void> {
       before.rows_pending === 6 && !before.finished && before.status === "running");
 
     console.log("\n-- Consumer: valid rows land, bad rows fail with reasons --");
-    const outcome = await processImportMessage({ store, pools }, msg);
+    const eventQueue = memoryEventQueue();
+    const registry = memoryUserStateRegistry();
+    const eventsFor = (ctx: TenantContext, data: typeof dataA) =>
+      createEventService({
+        data,
+        queue: eventQueue,
+        userState: registry.forContext(ctx),
+        settingsThreshold: async () => 100000,
+      });
+    const outcome = await processImportMessage({ store, pools, eventsFor }, msg);
     check("consumer writes 4 orders and fails 2 rows",
       outcome.kind === "processed" && outcome.done === 4 && outcome.failed === 2,
       JSON.stringify(outcome));
@@ -209,14 +219,34 @@ async function main(): Promise<void> {
       after.failures.map((f) => `row ${f.row_number}: ${f.error}`).join("; "));
     check("company A now has 54 orders, company C still has its own 50",
       (await orderCount(dataA, ORG_A)) === 54 && (await orderCount(dataC, ORG_C)) === 50);
+    const importEvents = await dataA.run((tx) =>
+      tx.query(
+        `SELECT event_id, payload FROM sales_events
+         WHERE org_id = $1 AND event_type = 'order.created' ORDER BY event_id`,
+        [ORG_A]
+      )
+    );
+    check("each imported order emitted order.created, failed rows emitted nothing",
+      importEvents.length === 4 &&
+        importEvents.every((r) => String(r.event_id).startsWith(`evt-import-${started.import_id}-`)) &&
+        eventQueue.messages.length === 4,
+      importEvents.map((r) => String(r.event_id)).join(", "));
 
     console.log("\n-- At-least-once delivery: redelivery creates no duplicates --");
-    const again = await processImportMessage({ store, pools }, msg);
+    const again = await processImportMessage({ store, pools, eventsFor }, msg);
     check("the same message delivered again skips every row",
       again.kind === "processed" && again.skipped === 6 && again.done === 0,
       JSON.stringify(again));
     check("order count is unchanged after redelivery",
       (await orderCount(dataA, ORG_A)) === 54);
+    const eventsAfterRedelivery = await dataA.run((tx) =>
+      tx.query(
+        `SELECT COUNT(*) AS n FROM sales_events WHERE org_id = $1 AND event_type = 'order.created'`,
+        [ORG_A]
+      )
+    );
+    check("redelivery emits no duplicate order.created events",
+      Number(eventsAfterRedelivery[0]?.n) === 4 && eventQueue.messages.length === 4);
 
     console.log("\n-- Isolation: status and forged envelopes --");
     const serviceC = createImportService({ data: dataC, queue: memoryImportQueue() });

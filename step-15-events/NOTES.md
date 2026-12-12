@@ -77,9 +77,12 @@ with sales-events-dlq, consumed by this Worker. I also record
 the event row before publishing, so if the queue is unavailable
 the order still succeeds, the event is still listed by
 list_recent_events, and the tool answer says publishing failed
-instead of failing the order. Bulk-imported orders are written
-by the step 12 consumer, so they do not emit order.created yet;
-that is a known gap, recorded here rather than hidden.
+instead of failing the order. Bulk-imported orders were written by the step 12 consumer and
+did not emit order.created; that gap was recorded here rather
+than hidden, and closed on 13 Dec 2026 in the step 20 server:
+the import consumer now emits order.created per imported order
+with a deterministic event id, proven live with import
+imp-fd3420c4, order ORD-2026-071, event delivered and listed.
 
 ## Measured where
 

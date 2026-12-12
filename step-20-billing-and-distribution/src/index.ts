@@ -2420,14 +2420,36 @@ export default {
     const pools = poolsFromEnv(env as unknown as TenantEnv);
     for (const message of batch.messages) {
       try {
-        // This Worker consumes only sales-events. The order-imports
-        // consumer stays on the step 12 Worker (one consumer per
-        // queue), so import messages never arrive here; the branch
-        // is by queue name so the two can never be confused.
+        // Branch by queue name so the two can never be confused.
+        // This Worker consumes sales-events and, since the bulk
+        // import event fix, order-imports too (one consumer per
+        // queue: the step 12 Worker consumer is removed first).
         if (batch.queue === "sales-events") {
           await processEventMessage({ store, pools }, message.body);
         } else {
-          await processImportMessage({ store, pools }, message.body);
+          await processImportMessage(
+            {
+              store,
+              pools,
+              eventsFor: (ctx, data) => {
+                const kv = (env as unknown as { SETTINGS_CACHE?: KVNamespace }).SETTINGS_CACHE;
+                const settings = createSettingsService({
+                  data,
+                  cache: kv ? kvSettingsCache(kv) : memorySettingsCache(),
+                });
+                const ns = (env as unknown as { USER_STATE?: DurableObjectNamespace }).USER_STATE;
+                const eventQueue = (env as unknown as { SALES_EVENTS?: EventQueue }).SALES_EVENTS;
+                return createEventService({
+                  data,
+                  queue: eventQueue ?? missingEventQueue(),
+                  userState: ns ? durableObjectUserState(ns, ctx) : missingUserStateClient(),
+                  settingsThreshold: async () =>
+                    (await settings.get(ctx)).settings.sales_threshold,
+                });
+              },
+            },
+            message.body
+          );
         }
         message.ack();
       } catch {

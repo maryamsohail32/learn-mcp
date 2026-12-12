@@ -44,6 +44,7 @@ import { num, type QueryClient } from "./db";
 import { createTenantDataLayer, type TenantDataLayer, type TenantPools } from "./router";
 import { makeEnvelope, type TenantEnvelope } from "./tenant";
 import type { MembershipStore, TenantContext } from "./tenant-context";
+import type { EventService, OrderCreatedInput } from "./events";
 
 export const IMPORT_QUEUE_NAME = "order-imports";
 export const IMPORT_DLQ_NAME = "order-imports-dlq";
@@ -373,22 +374,26 @@ function todayLocal(): string {
 // state land together or not at all. A validation problem returns
 // the reason (permanent, recorded as failed); a database error
 // throws (transient, the queue retries the message).
+type RowOutcome =
+  | { kind: "done"; order: OrderCreatedInput }
+  | { kind: "failed" | "skipped" };
+
 async function processRow(
   tx: QueryClient,
   orgId: string,
   importId: string,
   row: Record<string, unknown>
-): Promise<"done" | "failed" | "skipped"> {
+): Promise<RowOutcome> {
   const rowNumber = num(row.row_number);
-  if (String(row.status) !== "pending") return "skipped";
+  if (String(row.status) !== "pending") return { kind: "skipped" };
 
-  const fail = async (reason: string): Promise<"failed"> => {
+  const fail = async (reason: string): Promise<RowOutcome> => {
     await tx.query(
       `UPDATE import_rows SET status = 'failed', error = $4, processed_at = now()
        WHERE org_id = $1 AND import_id = $2 AND row_number = $3 AND status = 'pending'`,
       [orgId, importId, rowNumber, reason]
     );
-    return "failed";
+    return { kind: "failed" };
   };
 
   const customerName = String(row.customer ?? "").trim();
@@ -447,7 +452,18 @@ async function processRow(
      WHERE org_id = $1 AND import_id = $2 AND row_number = $3 AND status = 'pending'`,
     [orgId, importId, rowNumber, orderId]
   );
-  return "done";
+  return {
+    kind: "done",
+    order: {
+      // Deterministic per import row: a retried emit dedupes on
+      // (org_id, event_id) in sales_events instead of duplicating.
+      event_id: `evt-import-${importId}-${rowNumber}`,
+      order_id: orderId,
+      customer: String(customers[0].name),
+      total: quantity * num(products[0].unit_price),
+      order_date: orderDate,
+    },
+  };
 }
 
 async function refreshImportStatus(
@@ -483,7 +499,12 @@ async function refreshImportStatus(
  * dead-letter queue catches it if it keeps failing.
  */
 export async function processImportMessage(
-  deps: { store: MembershipStore; pools: TenantPools },
+  deps: {
+    store: MembershipStore;
+    pools: TenantPools;
+    /** Builds the events service for the rebuilt tenant context, so imported orders emit order.created like create_order does. */
+    eventsFor?: (ctx: TenantContext, data: TenantDataLayer) => EventService;
+  },
   message: ImportMessage
 ): Promise<ImportMessageOutcome> {
   const { envelope, importId, rowNumbers } = message ?? ({} as ImportMessage);
@@ -572,11 +593,21 @@ export async function processImportMessage(
          FROM import_rows WHERE org_id = $1 AND import_id = $2 AND row_number = $3`,
         [ctx.orgId, importId, rowNumber]
       );
-      if (rows.length === 0) return "skipped" as const;
+      if (rows.length === 0) return { kind: "skipped" } as RowOutcome;
       return processRow(tx, ctx.orgId, importId, rows[0]);
     });
-    if (outcome === "done") done++;
-    else if (outcome === "failed") failed++;
+    if (outcome.kind === "done") {
+      done++;
+      // Same event create_order emits, from the consumer's rebuilt
+      // tenant context. Never throws into the import path: the
+      // order row is already committed, and a skipped row on
+      // redelivery never reaches here, so no duplicate event.
+      try {
+        await deps.eventsFor?.(ctx, data).onOrderCreated(ctx, outcome.order);
+      } catch {
+        // Event publish failed; the imported order stands.
+      }
+    } else if (outcome.kind === "failed") failed++;
     else skipped++;
   }
   await refreshImportStatus(data, ctx.orgId, importId);

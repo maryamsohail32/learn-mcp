@@ -285,23 +285,36 @@ and tested live on 7 and 11 December 2026.
       Supplies order at 3,650 PKR, never the Gulshan Grocery
       order. Same id, two companies, each account only ever
       sees its own.
-- [ ] Claude, the member test live: not run with a third live
-      account. The member gates are covered by the cross-tenant
-      suite instead: a member is refused (403) on
-      update_company_settings, invite_member and remove_member,
-      a demoted admin loses admin rights on the next call, and
-      a removed member is refused completely on the next call.
+- [ ] Claude, the member test live: attempted on 13 Dec 2026.
+      The invitation to the second account was accepted live and
+      list_my_companies showed that account as a member of my
+      company and admin of its own enterprise company. The live
+      admin-tool refusal could not be shown, because sign-in
+      makes the first company active and neither client offers a
+      way to switch the active company to the one where the
+      account is only a member; set-active was refused for the
+      member. That is a real limit of this build, recorded here
+      instead of claimed. The member gates themselves are
+      covered by the cross-tenant suite: a member is refused
+      (403) on update_company_settings, invite_member and
+      remove_member, a demoted admin loses admin rights on the
+      next call, and a removed member is refused completely on
+      the next call.
 - [x] ChatGPT: paging showed 51 total orders and 638,740 PKR
       total revenue for my company, settings showed the changed
       sales threshold of 250,000 PKR served from cache, and
       reconnecting as the enterprise account, ORD-2026-052
       showed the Gulshan Grocery order at 2,550 PKR, the mirror
       image of the Claude test. The answers matched Claude.
-- [ ] Hyperdrive metrics screenshots: not recorded. The router
-      using two databases is proven by the same order id
-      resolving to different orders per company, and by the
-      direct count check showing 0 enterprise orders in the
-      shared database while the enterprise account sees its 50.
+- [x] Hyperdrive metrics screenshot recorded on 13 Dec 2026
+      (screenshots/hyperdrive-metrics.png): 1.06k queries,
+      0 errors, about 29 ms latency, 0 bytes cached because
+      caching is disabled on purpose, so a cached answer can
+      never cross companies. The router using two databases is
+      also proven by the same order id resolving to different
+      orders per company, and by the direct count check showing
+      0 enterprise orders in the shared database while the
+      enterprise account sees its 50.
 - [x] Screenshots saved: claude.png and chatgpt.png in the step
       folder, with the selected proof screenshots named in the
       screenshots folder.
