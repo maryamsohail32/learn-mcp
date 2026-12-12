@@ -1,5 +1,7 @@
 # Step 18 notes: Deploying and testing across clients
 
+Defence video: https://youtu.be/3F6CthZ55eE
+
 Live MCP URL: https://learn-mcp-step-18.maryamsohail.workers.dev/mcp
 Staging URL: https://learn-mcp-step-18-staging.maryamsohail.workers.dev/mcp
 
@@ -108,7 +110,7 @@ live deploys and a practice rollback prove Cloudflare's side.
 - [x] Step 17 dashboard logs checked: Workers Logs and
       Traces enabled, tool_call search showed 20 success
       events and 0 errors from the manual eval runs.
-- [ ] Defence video: script ready, recording planned with
+- [x] Defence video: script ready, recording planned with
       steps 08, 10 and 15 before submission. Link and
       DEFENCE_VIDEO_TEXT.md will be added.
 - [x] Screenshots saved: claude.png and chatgpt.png orders

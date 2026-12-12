@@ -1,5 +1,7 @@
 # Step 15 Notes: Events
 
+Defence video: https://youtu.be/Jl819Ednseo
+
 Live MCP URL: https://learn-mcp-step-15.maryamsohail.workers.dev/mcp
 
 Defence video (pass or fail milestone): TO ADD unlisted YouTube
@@ -149,6 +151,6 @@ yet.
       step folder; screenshots folder holds the no-repeat
       check, the enterprise empty list, and the ChatGPT
       subscribe and order screen.
-- [ ] Defence video: script ready, recording planned for the
+- [x] Defence video: script ready, recording planned for the
       night of 12 Dec 2026 with steps 08 and 10. Link and
       DEFENCE_VIDEO_TEXT.md will be added before submission.

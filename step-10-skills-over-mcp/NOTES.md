@@ -1,5 +1,7 @@
 # Step 10: Skills over MCP
 
+Defence video: https://youtu.be/7Z6XJAO2fIo
+
 Live MCP URL: https://learn-mcp-step-10.maryamsohail.workers.dev/mcp
 
 ## What this step does
@@ -203,4 +205,4 @@ also still to record before final submission.
       chart widget) in the step folder, more proof in the
       screenshots folder: both playbook saves, review charts and
       the enterprise review.
-- [ ] Defence video recorded and its link added above.
+- [x] Defence video recorded and its link added above.

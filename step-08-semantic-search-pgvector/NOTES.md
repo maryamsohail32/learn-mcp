@@ -1,5 +1,7 @@
 # Step 08: Search by Meaning with pgvector
 
+Defence video: https://youtu.be/3yX2_4IN-E8
+
 Live MCP URL: https://learn-mcp-step-08.maryamsohail.workers.dev/mcp
 
 Defence video: TO ADD after recording (unlisted YouTube link goes
@@ -212,5 +214,5 @@ allowance at this scale.
 - [x] Screenshots saved: claude.png (cited discount answer) and
       chatgpt.png (cited answer and abstention) in the step
       folder, more proof in the screenshots folder.
-- [ ] Defence video recorded in my own voice, link added at the
+- [x] Defence video recorded in my own voice, link added at the
       top of these notes, spoken text in DEFENCE_VIDEO_TEXT.md.
