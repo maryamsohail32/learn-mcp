@@ -1,0 +1,45 @@
+# Step 08 secrets. Copy this file to .dev.vars for local runs.
+# Never commit the real values: .dev.vars is git-ignored.
+#
+# BETTER_AUTH_SECRET: the signing secret for Better Auth (same idea as
+# step 04; make a fresh one, do not reuse step 07's).
+#   Make one with: openssl rand -hex 32
+#   Set it locally in .dev.vars and in production with:
+#   npx wrangler secret put BETTER_AUTH_SECRET
+BETTER_AUTH_SECRET=YOUR_FRESH_SECRET_HERE
+# DATABASE_URL: the connection string for the SHARED database (the
+# step-07 branch), as the OWNER role (neondb_owner). Only the local
+# scripts use it: the migration runners and the seed script. The
+# deployed Worker does NOT use this string; it reaches the shared
+# database through the HYPERDRIVE binding.
+#   Copy it from the Neon console (Connection string, pooled connection).
+#   It looks like: postgresql://neondb_owner:***@ep-xxx-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require
+DATABASE_URL=postgresql://neondb_owner:YOUR_PASSWORD@YOUR_SHARED_ENDPOINT-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require
+# ENTERPRISE_DATABASE_URL: the connection string for the DEDICATED
+# enterprise database (its own Neon project), as ITS owner role.
+# Only the local scripts use it: npm run db:migrate:all migrates
+# this database with the same numbered files as the shared one, and
+# the seed script uses it (while this value is in DATABASE_URL's
+# place, see the Steps file) to seed the enterprise company. The
+# deployed Worker reaches this database through the
+# HYPERDRIVE_ENTERPRISE binding, never through this string.
+ENTERPRISE_DATABASE_URL=postgresql://neondb_owner:YOUR_PASSWORD@YOUR_ENTERPRISE_ENDPOINT-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require
+# CONNECTOR_DATABASE_URL: the SHARED database as the CONNECTOR role
+# (stockroom_app). Kept from step 06 for any local check that must
+# run under the same least-privilege role the Worker uses.
+CONNECTOR_DATABASE_URL=postgresql://stockroom_app:YOUR_PASSWORD@YOUR_SHARED_ENDPOINT-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require
+# ENTERPRISE_CONNECTOR_DATABASE_URL: the ENTERPRISE database as ITS
+# connector role (stockroom_app in that project, with that
+# database's own password, which is different from the shared one).
+ENTERPRISE_CONNECTOR_DATABASE_URL=postgresql://stockroom_app:YOUR_PASSWORD@YOUR_ENTERPRISE_ENDPOINT-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require
+# BETTER_AUTH_URL: the base URL of this Worker.
+#   Locally: http://localhost:8787
+#   In production it is already set in wrangler.jsonc vars, so this
+#   line is only for local runs.
+BETTER_AUTH_URL=http://localhost:8787
+
+# EMBEDDER: leave unset for the real model (Workers AI bge-m3 through
+# the AI binding). Set EMBEDDER=test only for local tests and the
+# retrieval eval, which use the deterministic test embedder and need
+# no network. Never set it in production.
+# EMBEDDER=test
