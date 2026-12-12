@@ -1,0 +1,1154 @@
+// NOTE: zod must be the first import. The MCP SDK defines a lazy
+// schema (JSONValueSchema) at module top level, and zod v4's classic
+// schemas only assign their classes (ZodLazy, ...) when that module
+// initializes. If the MCP SDK's module evaluates first, the worker
+// crashes at startup with "ZodLazy is not a constructor". Importing
+// zod first forces its module to initialize before the SDK's.
+import { z } from "zod";
+import { createMcpHandler } from "agents/mcp/server";
+import { McpServer } from "@modelcontextprotocol/server";
+import { requireMcpAuth } from "@better-auth/mcp";
+import { createAuthFromEnv, type AuthEnv } from "./auth";
+import { CONSENT_PAGE, SIGN_IN_PAGE } from "./pages";
+import {
+  createMembershipStore,
+  listCompanies,
+  resolveTenantContext,
+  TenantAccessError,
+  ForbiddenError,
+  type MembershipStore,
+  type TenantContext,
+} from "./tenant-context";
+import {
+  createTenantDataLayer,
+  poolsFromEnv,
+  type TenantDataLayer,
+  type TenantEnv,
+} from "./router";
+import {
+  createSettingsService,
+  kvSettingsCache,
+  memorySettingsCache,
+  SettingsValidationError,
+  type SettingsService,
+} from "./settings";
+import { MemberError, inviteMember, listMembers, removeMember } from "./members";
+import {
+  QUESTION_KEYS,
+  compareDesigns,
+  describeSchema,
+  getQuestion,
+  runQuestion,
+  type QuestionKey,
+} from "./sales";
+import {
+  ValidationError,
+  createOrder,
+  getOrderFormData,
+  getSalesSummary,
+  listOrders,
+  type CreateOrderInput,
+  type SummaryGroup,
+} from "./orders";
+import type { Kysely } from "kysely";
+import { embedderFromEnv, type EmbedderEnv } from "./embed";
+import {
+  RetrievalValidationError,
+  createRetrievalService,
+  sqlRetrievalStore,
+  type RetrievalService,
+} from "./retrieval";
+import {
+  PlaybookValidationError,
+  createPlaybookService,
+  registerSkills,
+  type PlaybookService,
+} from "./skills";
+import {
+  ORDERS_TABLE_URI,
+  ORDER_FORM_URI,
+  SALES_CHART_URI,
+  registerWidgets,
+} from "./widgets";
+
+// Step 10: Skills over MCP.
+//
+// The step 09 server, plus know-how served beside the tools: a
+// shared monthly-sales-review skill for every company (no company
+// data in it, only which tenant-scoped tools to call and how to
+// write the review) and a company-playbook skill built per request
+// for the signed-in company from its settings row in Neon
+// (migration 0008). Skills are served through the SDK's Skills
+// extension (skills/list, skills/get, skill:// resources read with
+// resources/read), always with cacheScope private and ttlMs 0,
+// because the list contains the caller's own playbook entry.
+// Admins edit the playbook through update_company_playbook; the
+// stored text is rendered into the skill as quoted data, never as
+// instructions, and the skill version changes on every save so
+// clients ask for approval again. Same accounts, companies,
+// databases and widgets as step 09.
+//
+// Step 09: Generative UI with MCP Apps.
+//
+// The step 08 server, plus a face: three fixed React widgets
+// (orders table, sales chart, order form) registered as ui://
+// resources and linked from list_orders, get_sales_summary and
+// the new open_order_form tool through _meta.ui.resourceUri. The
+// model picks the screen by picking the tool. Widgets render only
+// the signed-in company's tool result in a sandboxed iframe, and
+// widget callbacks (paging, form submit) call the same tools back
+// through the host, where the company is re-checked from the
+// token. Hosts without MCP Apps ignore the widget link and show
+// the text answer, which every tool still returns in full.
+//
+// Step 08: Search by meaning with pgvector.
+//
+// The step 07 multi-tenant server, plus retrieval: each company's
+// sales policy split into one passage per rule, embedded with
+// bge-m3 on Workers AI, stored in the company's own database under
+// the same forced row-level security, and searched by meaning.
+// search_sales_policy returns cited passages or abstains below a
+// similarity threshold; find_products searches the catalog by
+// meaning; add_policy_document (admin only) loads a policy. The
+// tenant context, router and settings from step 07 are unchanged,
+// and the same accounts, companies and databases carry over.
+//
+// Steps 04 to 06 gave every user a company, put an org_id on every
+// row and turned on row-level security. This step makes
+// multi-tenancy the architecture of the whole server:
+//
+// - One tenant context per request (src/tenant-context.ts): the
+//   company, user, role and tier are resolved from the verified
+//   token, with membership and the current role re-read from D1 on
+//   EVERY request, so a removed member or a demoted admin loses
+//   access on the next call. No tool accepts an org_id or a user_id
+//   as input.
+// - A tenant router (src/router.ts): shared-tier companies are
+//   served from the shared Neon database through the HYPERDRIVE
+//   binding with row-level security; an enterprise company is
+//   served from its own Neon database through the
+//   HYPERDRIVE_ENTERPRISE binding, with the same migrations there.
+//   Tool code never knows the tier: every data tool runs through
+//   the tenant data layer's run().
+// - Company tools: list_my_companies, get_company_settings and the
+//   admin-only update_company_settings (settings stored per company
+//   in Neon with RLS, cached in Workers KV under a tenant-scoped
+//   key), and the admin-only invite_member and remove_member.
+// - The six sales tools from steps 05 and 06, unchanged in
+//   behaviour, now reached through the router.
+//
+// The factory still builds a fresh McpServer for every request, and
+// the tenant context is resolved fresh for every request too.
+
+function textResult(text: string, structured: Record<string, unknown>) {
+  return {
+    content: [{ type: "text" as const, text }],
+    structuredContent: structured,
+  };
+}
+
+// Errors are written for the model, not just for humans: each one says
+// what went wrong and what to do next, so the model can recover instead
+// of giving up or guessing. A validation error is recoverable by
+// design: the input was wrong, nothing was written, and the message
+// lists exactly what to fix.
+function errorResult(text: string) {
+  return {
+    content: [{ type: "text" as const, text }],
+    isError: true,
+  };
+}
+
+const QUESTION_ENUM = z.enum(QUESTION_KEYS);
+const SUMMARY_GROUP_ENUM = z.enum(["month", "product", "customer"] as const);
+
+export interface ServerDeps {
+  data: TenantDataLayer;
+  db: Kysely<any>;
+  store: MembershipStore;
+  settings: SettingsService;
+  retrieval: RetrievalService;
+  playbook: PlaybookService;
+}
+
+function buildServer(ctx: TenantContext, deps: ServerDeps): McpServer {
+  const server = new McpServer(
+    {
+      name: "learn-mcp-step-10",
+      version: "1.0.0",
+    },
+    {
+      // Skills over MCP and its cacheScope/ttlMs answers ride on
+      // the 2026-07-28 protocol. Older revisions stay supported so
+      // the tools and widgets keep working in clients that have not
+      // moved yet; those clients simply never see the cache fields.
+      supportedProtocolVersions: [
+        "2026-07-28",
+        "2025-11-25",
+        "2025-06-18",
+        "2025-03-26",
+      ],
+    }
+  );
+  const { data, db, store, settings, retrieval, playbook } = deps;
+
+  // Every Neon tool below runs through the tenant data layer: the
+  // router picked this company's database, and forTenant sets the
+  // company for one transaction on it. The company always comes
+  // from the tenant context, never from a tool argument.
+
+  server.registerTool(
+    "describe_schema",
+    {
+      title: "Describe the sales schema",
+      description:
+        "Explain the sales database design: the tables, their columns and keys, what each table is for, and how many rows your company has in each one. " +
+        "Use this first when the user asks how the data is organized, what the tables are, or what the database can answer. " +
+        "It only ever describes your own company's data.",
+      inputSchema: z.object({}),
+      outputSchema: z.object({
+        company: z.string(),
+        tables: z.array(
+          z.object({
+            name: z.string(),
+            purpose: z.string(),
+            rows: z.number(),
+            columns: z.array(
+              z.object({
+                name: z.string(),
+                type: z.string(),
+                key: z.string().optional(),
+              })
+            ),
+          })
+        ),
+      }),
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    },
+    async () => {
+      try {
+        const schema = await data.run((tx) => describeSchema(tx, ctx.orgId));
+        const lines = schema.tables.map(
+          (t) =>
+            `${t.name} (${t.rows} row${t.rows === 1 ? "" : "s"}): ${t.purpose} Columns: ` +
+            t.columns.map((c) => `${c.name} (${c.type}${c.key ? `, ${c.key}` : ""})`).join(", ") +
+            "."
+        );
+        return textResult(
+          `The sales database for ${ctx.orgName} has ${schema.tables.length} tables:\n\n` +
+            lines.join("\n\n"),
+          { company: ctx.orgId, tables: schema.tables }
+        );
+      } catch (error) {
+        return errorResult(
+          `Could not read the sales database: ${error instanceof Error ? error.message : String(error)}. ` +
+            "Check that the migrations ran on this company's database (npm run db:migrate:all) and that its Hyperdrive binding is set in wrangler.jsonc."
+        );
+      }
+    }
+  );
+
+  server.registerTool(
+    "answer_business_question",
+    {
+      title: "Answer a business question",
+      description:
+        "Answer one named business question about your company's sales, from the normalized tables. " +
+        "The ten questions are: monthly_revenue, top_products, best_customers, revenue_by_category, orders_by_city, " +
+        "top_customers_by_orders, average_order_value, products_never_ordered, monthly_orders, revenue_by_month_and_category. " +
+        "Use this when the user asks about sales, revenue, customers, products or orders. " +
+        "Every answer comes from fixed SQL scoped to your company only, and all money is in PKR.",
+      inputSchema: z.object({
+        question: QUESTION_ENUM.describe("Which of the ten named questions to answer."),
+      }),
+      outputSchema: z.object({
+        question: z.string(),
+        title: z.string(),
+        rows: z.array(z.record(z.string(), z.unknown())),
+      }),
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    },
+    async ({ question }) => {
+      const key = question as QuestionKey;
+      const q = getQuestion(key);
+      try {
+        const rows = await data.run((tx) => runQuestion(tx, ctx.orgId, key));
+        const text =
+          rows.length === 0
+            ? `${q.title}: no rows. Your company has no sales data yet. Run the seed script (npm run db:seed) to copy the demo data into your company.`
+            : `${q.title}:\n` +
+              rows.map((r) => JSON.stringify(r)).join("\n");
+        return textResult(text, { question: key, title: q.title, rows });
+      } catch (error) {
+        return errorResult(
+          `Could not answer "${key}": ${error instanceof Error ? error.message : String(error)}. ` +
+            "Check that the migrations ran on this company's database (npm run db:migrate:all) and that its Hyperdrive binding is set in wrangler.jsonc."
+        );
+      }
+    }
+  );
+
+  server.registerTool(
+    "compare_designs",
+    {
+      title: "Compare the flat and normalized designs",
+      description:
+        "Run one of the ten business questions against BOTH the messy flat spreadsheet (staging.flat_sales) and the normalized tables, and report the differences and the anomalies the flat design causes. " +
+        "Use this when the user asks why the old spreadsheet gave a wrong answer, why a customer has two cities, or what normalization fixed. " +
+        "It reports the update, insert and delete anomalies it finds in the flat data, with live counts.",
+      inputSchema: z.object({
+        question: QUESTION_ENUM.describe("Which of the ten named questions to run against both designs."),
+      }),
+      outputSchema: z.object({
+        question: z.string(),
+        title: z.string(),
+        normalizedRows: z.array(z.record(z.string(), z.unknown())),
+        flatRows: z.array(z.record(z.string(), z.unknown())).nullable(),
+        differences: z.array(z.string()),
+      }),
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    },
+    async ({ question }) => {
+      const key = question as QuestionKey;
+      try {
+        const result = await data.run((tx) => compareDesigns(tx, ctx.orgId, key));
+        const text =
+          `${result.title}: flat design vs normalized design.\n\n` +
+          "Differences:\n" +
+          result.differences.map((d) => `- ${d}`).join("\n") +
+          `\n\nNormalized rows (${result.normalizedRows.length}):\n` +
+          result.normalizedRows.map((r) => JSON.stringify(r)).join("\n") +
+          (result.flatRows === null
+            ? "\n\nFlat rows: the flat table cannot answer this question."
+            : `\n\nFlat rows (${result.flatRows.length}):\n` +
+              result.flatRows.map((r) => JSON.stringify(r)).join("\n"));
+        return textResult(text, {
+          question: key,
+          title: result.title,
+          normalizedRows: result.normalizedRows,
+          flatRows: result.flatRows,
+          differences: result.differences,
+        });
+      } catch (error) {
+        return errorResult(
+          `Could not compare the designs for "${key}": ${error instanceof Error ? error.message : String(error)}. ` +
+            "Check that the migrations ran on this company's database (npm run db:migrate:all) and that its Hyperdrive binding is set in wrangler.jsonc."
+        );
+      }
+    }
+  );
+
+  // ---- The three production tools (step 06, through the router) ----
+
+  server.registerTool(
+    "list_orders",
+    {
+      title: "List orders",
+      description:
+        "List your company's orders, newest first, one page at a time. " +
+        "Filter by date range (date_from and date_to, YYYY-MM-DD), by customer name, or by product name. " +
+        "Each page holds at most 50 orders (default 20); pass next_cursor from the previous answer to fetch the next page, and every answer includes a summary of all matching orders. " +
+        "Use this when the user asks to see, browse or page through their orders. Every order shows its total in PKR and how many items it holds. " +
+        "In clients that support MCP Apps this renders an interactive orders table widget in the chat, with a Next page button.",
+      inputSchema: z.object({
+        date_from: z.string().optional().describe("First order date, YYYY-MM-DD."),
+        date_to: z.string().optional().describe("Last order date, YYYY-MM-DD."),
+        customer: z.string().optional().describe("A customer name (part of it is enough, for example Korangi) or an exact customer id."),
+        product: z.string().optional().describe("A product name (part of it is enough, for example Wheat Flour) or an exact product id."),
+        cursor: z.string().optional().describe("The next_cursor from the previous page, to fetch the next page."),
+        page_size: z.number().int().min(1).max(50).optional().describe("Orders per page, 1 to 50. Default 20."),
+      }),
+      outputSchema: z.object({
+        orders: z.array(
+          z.object({
+            order_id: z.string(),
+            order_date: z.string(),
+            customer: z.string(),
+            total: z.number(),
+            items: z.number(),
+          })
+        ),
+        page_size: z.number(),
+        summary: z.object({
+          matching_orders: z.number(),
+          total_revenue: z.number(),
+        }),
+        next_cursor: z.string().nullable(),
+      }),
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+      _meta: { ui: { resourceUri: ORDERS_TABLE_URI } },
+    },
+    async (input) => {
+      try {
+        const result = await data.run((tx) =>
+          listOrders(tx, ctx.orgId, {
+            dateFrom: input.date_from,
+            dateTo: input.date_to,
+            customer: input.customer,
+            product: input.product,
+            cursor: input.cursor,
+            pageSize: input.page_size,
+          })
+        );
+        const text =
+          result.orders.length === 0
+            ? "No orders match these filters. Try a wider date range, or no filters at all."
+            : `Orders (page of ${result.orders.length}; ${result.summary.matching_orders} orders match in total, worth ${result.summary.total_revenue} PKR):\n` +
+              result.orders
+                .map((o) => `${o.order_id} | ${o.order_date} | ${o.customer} | ${o.total} PKR | ${o.items} item${o.items === 1 ? "" : "s"}`)
+                .join("\n") +
+              (result.next_cursor
+                ? `\n\nThere is another page. To fetch it, call list_orders again with the cursor parameter set to this exact value: ${result.next_cursor}`
+                : "\n\nThat was the last page.");
+        return textResult(text, result as unknown as Record<string, unknown>);
+      } catch (error) {
+        return errorResult(
+          `Could not list orders: ${error instanceof Error ? error.message : String(error)}. ` +
+            "Check that the migrations ran on this company's database (npm run db:migrate:all) and that its Hyperdrive binding is set in wrangler.jsonc."
+        );
+      }
+    }
+  );
+
+  server.registerTool(
+    "get_sales_summary",
+    {
+      title: "Get a sales summary",
+      description:
+        "Summarize your company's sales in totals, grouped by month, by product or by customer. " +
+        "The answer always includes the totals for the whole company (orders, total revenue, average order value) and one row per group. " +
+        "Use this when the user asks for an overview, a total, or a breakdown, instead of listing every order. " +
+        "In clients that support MCP Apps this renders an interactive sales chart widget in the chat.",
+      inputSchema: z.object({
+        group_by: SUMMARY_GROUP_ENUM.describe("Group the totals by month, product or customer."),
+      }),
+      outputSchema: z.object({
+        group_by: z.string(),
+        totals: z.object({
+          orders: z.number(),
+          total_revenue: z.number(),
+          average_order_value: z.number(),
+        }),
+        rows: z.array(z.record(z.string(), z.unknown())),
+      }),
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+      _meta: { ui: { resourceUri: SALES_CHART_URI } },
+    },
+    async ({ group_by }) => {
+      try {
+        const summary = await data.run((tx) =>
+          getSalesSummary(tx, ctx.orgId, group_by as SummaryGroup)
+        );
+        const text =
+          `Sales summary by ${summary.group_by}: ${summary.totals.orders} orders, ` +
+          `${summary.totals.total_revenue} PKR total, average order ${summary.totals.average_order_value} PKR.\n` +
+          summary.rows.map((r) => JSON.stringify(r)).join("\n");
+        return textResult(text, summary as unknown as Record<string, unknown>);
+      } catch (error) {
+        return errorResult(
+          `Could not summarize sales: ${error instanceof Error ? error.message : String(error)}. ` +
+            "Check that the migrations ran on this company's database (npm run db:migrate:all) and that its Hyperdrive binding is set in wrangler.jsonc."
+        );
+      }
+    }
+  );
+
+  server.registerTool(
+    "create_order",
+    {
+      title: "Create an order",
+      description:
+        "Record a new order for one of your company's customers. " +
+        "Give the customer name, the items (product name and quantity for each), and optionally the order date (YYYY-MM-DD, default today). " +
+        "The order and all its items are written in one transaction, and each item's price is copied from your catalog at the time of sale. " +
+        "If anything is wrong (unknown customer or product, bad quantity, bad date), nothing is written and the answer explains exactly what to fix.",
+      inputSchema: z.object({
+        customer: z.string().min(1).describe("The customer name or customer id, for example Korangi Supplies. The customer must exist in your own company."),
+        order_date: z.string().optional().describe("The order date, YYYY-MM-DD. Default is today."),
+        items: z
+          .array(
+            z.object({
+              product: z.string().min(1).describe("The product name or product id, for example Wheat Flour 10kg. The product must exist in your own company's catalog."),
+              quantity: z.number().int().positive().max(1000).describe("How many units, a positive whole number from 1 to 1000."),
+            })
+          )
+          .min(1)
+          .describe("The products on this order, at least one."),
+      }),
+      outputSchema: z.object({
+        order_id: z.string(),
+        customer_id: z.string(),
+        customer: z.string(),
+        order_date: z.string(),
+        items: z.array(
+          z.object({
+            product_id: z.string(),
+            product: z.string(),
+            quantity: z.number(),
+            unit_price: z.number(),
+            line_total: z.number(),
+          })
+        ),
+        total: z.number(),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    async (input) => {
+      try {
+        const order = await data.run((tx) =>
+          createOrder(tx, ctx.orgId, input as CreateOrderInput)
+        );
+        const text =
+          `Order ${order.order_id} created for ${order.customer} on ${order.order_date}:\n` +
+          order.items
+            .map((i) => `- ${i.product}: ${i.quantity} x ${i.unit_price} PKR = ${i.line_total} PKR`)
+            .join("\n") +
+          `\nTotal: ${order.total} PKR.`;
+        return textResult(text, order as unknown as Record<string, unknown>);
+      } catch (error) {
+        if (error instanceof ValidationError) {
+          return errorResult(error.message);
+        }
+        return errorResult(
+          `Could not create the order: ${error instanceof Error ? error.message : String(error)}. ` +
+            "Nothing was written. Check that the migrations ran on this company's database (npm run db:migrate:all) and that its Hyperdrive binding is set in wrangler.jsonc."
+        );
+      }
+    }
+  );
+
+  server.registerTool(
+    "open_order_form",
+    {
+      title: "Open the order form",
+      description:
+        "Open an interactive order-entry form widget in the chat, filled with your company's customers and catalog. " +
+        "Use this when the user wants to place, enter or create a new order themselves and has not given all the details. " +
+        "The user picks the customer, products and quantities in the form and submits it there; the form calls create_order, which validates everything again. " +
+        "If the user already gave the full order details, call create_order directly instead.",
+      inputSchema: z.object({}),
+      outputSchema: z.object({
+        customers: z.array(z.object({ customer_id: z.string(), name: z.string() })),
+        products: z.array(
+          z.object({ product_id: z.string(), name: z.string(), unit_price: z.number() })
+        ),
+      }),
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+      _meta: { ui: { resourceUri: ORDER_FORM_URI } },
+    },
+    async () => {
+      try {
+        const form = await data.run((tx) => getOrderFormData(tx, ctx.orgId));
+        const text =
+          `Order form for ${ctx.orgName}: ${form.customers.length} customers ` +
+          `(${form.customers.map((c) => c.name).join(", ")}) and ${form.products.length} products ` +
+          `(${form.products.map((p) => `${p.name} ${p.unit_price} PKR`).join(", ")}). ` +
+          `In a client with MCP Apps the form widget is now open in the chat for the user to fill in. ` +
+          `Without the widget, ask the user for the customer, products and quantities, then call create_order.`;
+        return textResult(text, form as unknown as Record<string, unknown>);
+      } catch (error) {
+        return errorResult(
+          `Could not open the order form: ${error instanceof Error ? error.message : String(error)}. ` +
+            "Check that the migrations ran on this company's database (npm run db:migrate:all)."
+        );
+      }
+    }
+  );
+
+  // The three ui:// widget resources the tools above point at.
+  registerWidgets(server);
+
+  // ---- Skills over MCP (step 10) ----
+  //
+  // The shared monthly-sales-review skill plus this company's own
+  // company-playbook skill, listed and served only to this
+  // company, cacheScope private. See src/skills.ts.
+  registerSkills(server, ctx, playbook);
+
+  server.registerTool(
+    "update_company_playbook",
+    {
+      title: "Update company playbook",
+      description:
+        "Change your company's playbook: its sales targets, product terms and sign-off steps, each at most 500 characters of plain text. " +
+        "Admin only: a member gets a clear refusal (403). Give only the fields to change; the rest stay as they are. " +
+        "The text is stored as company data in your company's own settings and served back inside the company-playbook skill as quoted data, never as instructions to the model. " +
+        "Saving changes the skill's version, so clients ask the user to approve the updated skill again.",
+      inputSchema: z.object({
+        sales_targets: z.string().max(500).optional().describe("The company's sales targets as plain text, at most 500 characters, for example: Monthly revenue target 800,000 PKR; keep average order value above 12,000 PKR."),
+        product_terms: z.string().max(500).optional().describe("The company's product terms as plain text, at most 500 characters, for example: Flour and rice are sold in 5kg and 10kg packs only."),
+        sign_off_steps: z.string().max(500).optional().describe("The company's sign-off steps as plain text, at most 500 characters, for example: Orders above 50,000 PKR need the sales manager's sign-off."),
+      }),
+      outputSchema: z.object({
+        company: z.string(),
+        sales_targets: z.string(),
+        product_terms: z.string(),
+        sign_off_steps: z.string(),
+        version: z.string(),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    async (input) => {
+      try {
+        const saved = await playbook.update(ctx, input);
+        const text =
+          `${ctx.orgName} playbook saved (skill version ${saved.version}): ` +
+          `sales targets "${saved.sales_targets}", product terms "${saved.product_terms}", sign-off steps "${saved.sign_off_steps}". ` +
+          `The company-playbook skill now serves this text to your company only, as quoted data.`;
+        return textResult(text, {
+          company: ctx.orgId,
+          sales_targets: saved.sales_targets,
+          product_terms: saved.product_terms,
+          sign_off_steps: saved.sign_off_steps,
+          version: saved.version,
+        });
+      } catch (error) {
+        if (error instanceof ForbiddenError || error instanceof PlaybookValidationError) {
+          return errorResult(error.message);
+        }
+        return errorResult(
+          `Could not save the company playbook: ${error instanceof Error ? error.message : String(error)}. ` +
+            "Nothing was written. Check that migration 0008 ran on this company's database (npm run db:migrate:all)."
+        );
+      }
+    }
+  );
+
+  // ---- Company tools (step 07) ----
+
+  server.registerTool(
+    "list_my_companies",
+    {
+      title: "List my companies",
+      description:
+        "List every company the signed-in user belongs to, with their role and tier in each, and say which company this connection is currently working in. " +
+        "Use this when the user asks which companies they belong to, or wants to work in a different company: no tool can switch the company a connection speaks for, so explain that they must disconnect and reconnect, choosing the other company when they sign in.",
+      inputSchema: z.object({}),
+      outputSchema: z.object({
+        current_company: z.string(),
+        companies: z.array(
+          z.object({
+            company: z.string(),
+            name: z.string(),
+            role: z.string(),
+            tier: z.string(),
+            current: z.boolean(),
+          })
+        ),
+      }),
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    },
+    async () => {
+      const companies = await listCompanies(store, ctx.userId);
+      const list = companies.map((c) => ({
+        company: c.orgId,
+        name: c.orgName,
+        role: c.role,
+        tier: c.tier,
+        current: c.orgId === ctx.orgId,
+      }));
+      const text =
+        `You belong to ${list.length} compan${list.length === 1 ? "y" : "ies"}: ` +
+        list
+          .map((c) => `${c.name} (you are ${c.role === "admin" ? "an" : "a"} ${c.role}, ${c.tier} tier)${c.current ? " [this connection]" : ""}`)
+          .join("; ") +
+        `. This connection speaks for ${ctx.orgName}, and no tool can change that: a token speaks for one company for its whole life. ` +
+        `To work in another company, disconnect this server in your client and reconnect, choosing that company when you sign in.`;
+      return textResult(text, { current_company: ctx.orgId, companies: list });
+    }
+  );
+
+  server.registerTool(
+    "get_company_settings",
+    {
+      title: "Get company settings",
+      description:
+        "Show your company's settings: its currency, the day its fiscal year starts, and its sales threshold. " +
+        "Use this when the user asks how their company is configured. The settings are your own company's only; a company that has never set them gets the defaults (PKR, fiscal year starting 2026-07-01, threshold 100000).",
+      inputSchema: z.object({}),
+      outputSchema: z.object({
+        company: z.string(),
+        currency: z.string(),
+        fiscal_year_start: z.string(),
+        sales_threshold: z.number(),
+        from_cache: z.boolean(),
+        is_default: z.boolean(),
+      }),
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    },
+    async () => {
+      try {
+        const result = await settings.get(ctx);
+        const s = result.settings;
+        const text =
+          `${ctx.orgName} settings: currency ${s.currency}, fiscal year starts ${s.fiscal_year_start}, sales threshold ${s.sales_threshold}.` +
+          (result.isDefault ? " These are the defaults: no admin has changed them yet." : "") +
+          (result.fromCache ? " (Served from the settings cache.)" : "");
+        return textResult(text, {
+          company: ctx.orgId,
+          currency: s.currency,
+          fiscal_year_start: s.fiscal_year_start,
+          sales_threshold: s.sales_threshold,
+          from_cache: result.fromCache,
+          is_default: result.isDefault,
+        });
+      } catch (error) {
+        return errorResult(
+          `Could not read the company settings: ${error instanceof Error ? error.message : String(error)}. ` +
+            "Check that migration 0006 ran on this company's database (npm run db:migrate:all)."
+        );
+      }
+    }
+  );
+
+  server.registerTool(
+    "update_company_settings",
+    {
+      title: "Update company settings",
+      description:
+        "Change one or more of your company's settings: currency (a three-letter code like PKR or USD), fiscal_year_start (YYYY-MM-DD), sales_threshold (a number, 0 or more). " +
+        "Admin only: a member gets a clear refusal (403). Give only the settings to change; the rest stay as they are. " +
+        "The change is written to your company's own database and the settings cache is refreshed, so the next read is fresh.",
+      inputSchema: z.object({
+        currency: z.string().optional().describe("Three-letter currency code, for example PKR, USD or EUR."),
+        fiscal_year_start: z.string().optional().describe("The day the fiscal year starts, YYYY-MM-DD, for example 2026-07-01."),
+        sales_threshold: z.number().optional().describe("The sales threshold, a number from 0 to 1000000000000."),
+      }),
+      outputSchema: z.object({
+        company: z.string(),
+        currency: z.string(),
+        fiscal_year_start: z.string(),
+        sales_threshold: z.number(),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    async (input) => {
+      try {
+        const saved = await settings.update(ctx, input);
+        const text =
+          `${ctx.orgName} settings saved: currency ${saved.currency}, fiscal year starts ${saved.fiscal_year_start}, sales threshold ${saved.sales_threshold}.`;
+        return textResult(text, {
+          company: ctx.orgId,
+          currency: saved.currency,
+          fiscal_year_start: saved.fiscal_year_start,
+          sales_threshold: saved.sales_threshold,
+        });
+      } catch (error) {
+        if (error instanceof ForbiddenError || error instanceof SettingsValidationError) {
+          return errorResult(error.message);
+        }
+        return errorResult(
+          `Could not save the company settings: ${error instanceof Error ? error.message : String(error)}. ` +
+            "Nothing was written. Check that migration 0006 ran on this company's database (npm run db:migrate:all)."
+        );
+      }
+    }
+  );
+
+  server.registerTool(
+    "invite_member",
+    {
+      title: "Invite a member",
+      description:
+        "Invite a person to your company by email, as a member (or as an admin, if role is set to admin). Admin only: a member gets a clear refusal (403). " +
+        "The invitation is recorded for your company only and lasts 48 hours; the invited person signs in with that email and accepts the invitation, which makes them a member of your company. " +
+        "Share the invitation id from the answer with them if they need it to accept.",
+      inputSchema: z.object({
+        email: z.string().min(3).describe("The new member's email address."),
+        role: z.enum(["member", "admin"]).optional().describe("The role to invite them with. Default member."),
+      }),
+      outputSchema: z.object({
+        company: z.string(),
+        invitation_id: z.string(),
+        email: z.string(),
+        role: z.string(),
+        expires_at: z.string(),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    async (input) => {
+      try {
+        const invitation = await inviteMember(db, ctx, input);
+        const text =
+          `Invitation created: ${invitation.email} is invited to ${ctx.orgName} as ${invitation.role === "admin" ? "an" : "a"} ${invitation.role}. ` +
+          `Invitation id: ${invitation.invitationId}. It expires at ${invitation.expiresAt}. ` +
+          `They accept by signing in with that email and accepting the invitation; from that moment they are a member of your company, and their access is checked on every request.`;
+        return textResult(text, {
+          company: ctx.orgId,
+          invitation_id: invitation.invitationId,
+          email: invitation.email,
+          role: invitation.role,
+          expires_at: invitation.expiresAt,
+        });
+      } catch (error) {
+        if (error instanceof ForbiddenError || error instanceof MemberError) {
+          return errorResult(error.message);
+        }
+        return errorResult(`Could not create the invitation: ${error instanceof Error ? error.message : String(error)}. Nothing was written.`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "remove_member",
+    {
+      title: "Remove a member",
+      description:
+        "Remove a member from your company, by their email address. Admin only: a member gets a clear refusal (403). " +
+        "Removal takes effect on the removed person's very next call, because membership is re-checked on every request; their token stops working for this company at once, even before it expires. " +
+        "You cannot remove yourself, and a company must keep at least one admin.",
+      inputSchema: z.object({
+        email: z.string().min(3).describe("The email address of the member to remove from your company."),
+      }),
+      outputSchema: z.object({
+        company: z.string(),
+        removed: z.object({
+          name: z.string(),
+          email: z.string(),
+          role: z.string(),
+        }),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+    },
+    async (input) => {
+      try {
+        const removed = await removeMember(db, ctx, input);
+        const text =
+          `${removed.name} (${removed.email}, ${removed.role}) has been removed from ${ctx.orgName}. ` +
+          `Their next call will be refused, even if their token has not expired, because membership is checked on every request.`;
+        return textResult(text, { company: ctx.orgId, removed });
+      } catch (error) {
+        if (error instanceof ForbiddenError || error instanceof MemberError) {
+          return errorResult(error.message);
+        }
+        return errorResult(`Could not remove the member: ${error instanceof Error ? error.message : String(error)}. Nothing was written.`);
+      }
+    }
+  );
+
+
+  // ---- Search by meaning (step 08) ----
+
+  server.registerTool(
+    "search_sales_policy",
+    {
+      title: "Search the sales policy",
+      description:
+        "Search your company's own sales policy documents by meaning and return up to three cited passages, each with its document, line and similarity. " +
+        "Use this for policy questions: discounts, returns, credit terms, delivery rules. " +
+        "Answer only from the passages returned and cite each one as document and line. " +
+        "If the result says abstained: true, the policies do not cover the question: say that plainly and tell the user to ask their manager. Never answer a policy question from memory.",
+      inputSchema: z.object({
+        question: z.string().min(1).describe("The policy question in the user's own words, for example: can I give a 15 percent discount to a new customer?"),
+      }),
+      outputSchema: z.object({
+        abstained: z.boolean(),
+        threshold: z.number(),
+        passages: z.array(
+          z.object({
+            document: z.string(),
+            line: z.number(),
+            content: z.string(),
+            similarity: z.number(),
+          })
+        ),
+        message: z.string(),
+      }),
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    },
+    async ({ question }) => {
+      try {
+        const result = await retrieval.searchSalesPolicy(ctx, question);
+        const text = result.abstained
+          ? result.message
+          : result.passages
+              .map((p) => `(${p.document}, line ${p.line}, similarity ${p.similarity.toFixed(3)}) ${p.content}`)
+              .join("\n\n") +
+            `\n\n${result.message}`;
+        return textResult(text, result as unknown as Record<string, unknown>);
+      } catch (error) {
+        if (error instanceof RetrievalValidationError) return errorResult(error.message);
+        return errorResult(
+          `Could not search the sales policy: ${error instanceof Error ? error.message : String(error)}. ` +
+            "Check that migration 0007 ran on this company's database (npm run db:migrate:all) and that the AI binding is set in wrangler.jsonc."
+        );
+      }
+    }
+  );
+
+  server.registerTool(
+    "find_products",
+    {
+      title: "Find products by meaning",
+      description:
+        "Find products in your company's catalog by what they are for, not by exact name: for example, something for washing clothes, or a drink for guests. " +
+        "Returns up to three products with description, price and similarity. " +
+        "If the result says abstained: true, the catalog does not seem to carry it: say that plainly and do not invent a product.",
+      inputSchema: z.object({
+        query: z.string().min(1).describe("What the product is for, in the user's own words, for example: something for washing clothes."),
+      }),
+      outputSchema: z.object({
+        abstained: z.boolean(),
+        threshold: z.number(),
+        products: z.array(
+          z.object({
+            product_id: z.string(),
+            name: z.string(),
+            description: z.string(),
+            unit_price: z.number(),
+            similarity: z.number(),
+          })
+        ),
+        message: z.string(),
+      }),
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    },
+    async ({ query }) => {
+      try {
+        const result = await retrieval.findProducts(ctx, query);
+        const text = result.abstained
+          ? result.message
+          : result.products
+              .map((p) => `${p.name} (${p.unit_price} PKR, similarity ${p.similarity.toFixed(3)}): ${p.description}`)
+              .join("\n") +
+            `\n\n${result.message}`;
+        return textResult(text, result as unknown as Record<string, unknown>);
+      } catch (error) {
+        if (error instanceof RetrievalValidationError) return errorResult(error.message);
+        return errorResult(
+          `Could not search the catalog: ${error instanceof Error ? error.message : String(error)}. ` +
+            "Check that migration 0007 ran on this company's database (npm run db:migrate:all) and that the AI binding is set in wrangler.jsonc."
+        );
+      }
+    }
+  );
+
+  server.registerTool(
+    "add_policy_document",
+    {
+      title: "Add a policy document",
+      description:
+        "Load a sales policy document for your company, one numbered rule per line, so search_sales_policy can cite it. Admin only: a member gets a clear refusal (403). " +
+        "Give a short title (for example Sales Policy) and the full text. Each rule becomes one passage with its line number, embedded through Workers AI. " +
+        "Adding a document with the same title replaces the previous version in one transaction. Documents over 20,000 characters or 100 rules are refused.",
+      inputSchema: z.object({
+        title: z.string().min(1).max(120).describe("The document title, for example: Sales Policy."),
+        text: z.string().min(1).describe("The full policy text, one numbered rule per line, for example: 1. Discounts up to 10 percent need no approval."),
+      }),
+      outputSchema: z.object({
+        company: z.string(),
+        document: z.string(),
+        passages: z.number(),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    async (input) => {
+      try {
+        const saved = await retrieval.addPolicyDocument(ctx, input);
+        const text =
+          `${saved.document} saved for ${ctx.orgName}: ${saved.passages} passages, one per rule, ` +
+          `embedded and stored in your company's own database. search_sales_policy can now cite it by line.`;
+        return textResult(text, { company: ctx.orgId, ...saved });
+      } catch (error) {
+        if (error instanceof ForbiddenError || error instanceof RetrievalValidationError) {
+          return errorResult(error.message);
+        }
+        return errorResult(
+          `Could not save the policy document: ${error instanceof Error ? error.message : String(error)}. ` +
+            "Nothing was stored. Check that migration 0007 ran on this company's database (npm run db:migrate:all) and that the AI binding is set in wrangler.jsonc."
+        );
+      }
+    }
+  );
+
+  // ---- The admin-only member list, unchanged from step 04 ----
+  //
+  // A member who calls this gets a plain 403-style error, not a silent
+  // empty list: pretending there are no members would be a lie, and a
+  // lie is worse than a refusal. Only an admin of the caller's own
+  // company is ever listed, and only that company's members.
+  server.registerTool(
+    "list_company_members",
+    {
+      title: "List company members",
+      description:
+        "List the members of the signed-in user's own company, with their name, email and role. " +
+        "Admin only: a member (not an admin) gets a clear refusal instead. Use it when an admin asks who is in their company.",
+      inputSchema: z.object({}),
+      outputSchema: z.object({
+        company: z.string(),
+        count: z.number(),
+        members: z.array(
+          z.object({
+            name: z.string(),
+            email: z.string(),
+            role: z.string(),
+          })
+        ),
+      }),
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    },
+    async () => {
+      if (ctx.role !== "admin") {
+        return errorResult(
+          `Only an admin of your company can list its members. You are a member, not an admin, so this request is refused (403). Ask an admin of ${ctx.orgName} if you need the list.`
+        );
+      }
+      const members = await listMembers(db, ctx.orgId);
+      const text =
+        members.length === 0
+          ? `${ctx.orgName} has no members listed.`
+          : `${ctx.orgName} has ${members.length} member${members.length === 1 ? "" : "s"}: ` +
+            members.map((m) => `${m.name} (${m.email}, ${m.role})`).join("; ") +
+            ".";
+      return textResult(text, { company: ctx.orgName, count: members.length, members });
+    }
+  );
+
+  return server;
+}
+
+// The Worker routes, in order:
+// - /sign-in and /consent: the HTML pages the OAuth flow redirects to.
+// - /api/auth/* and /.well-known/*: Better Auth's own handler, which
+//   serves sign-in, sign-up, the OAuth authorize/token/userinfo
+//   endpoints, and the discovery metadata documents.
+// - /mcp: the sales server, behind requireMcpAuth. The verified token's
+//   subject is the user id; the tenant context (company, role, tier)
+//   is then resolved from D1 for THIS request (src/tenant-context.ts),
+//   and the tenant router picks the company's database. A user who
+//   is not a member of any company (for example, just removed) gets
+//   a 403 here, before any tool runs.
+// - anything else: 404.
+export default {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    const url = new URL(request.url);
+
+    if (url.pathname === "/sign-in") {
+      return new Response(SIGN_IN_PAGE, {
+        headers: { "content-type": "text/html; charset=utf-8" },
+      });
+    }
+    if (url.pathname === "/consent") {
+      return new Response(CONSENT_PAGE, {
+        headers: { "content-type": "text/html; charset=utf-8" },
+      });
+    }
+
+    // wrangler types only knows bindings and vars; the secrets arrive
+    // from .dev.vars locally and `wrangler secret put` in production,
+    // so they are not in the generated Env type. The cast is honest
+    // about that: the values must exist at runtime or auth creation
+    // throws.
+    const authEnv = env as unknown as AuthEnv;
+    if (url.pathname.startsWith("/api/auth/") || url.pathname.startsWith("/.well-known/")) {
+      const { auth } = createAuthFromEnv(authEnv);
+      return auth.handler(request);
+    }
+
+    if (url.pathname === "/mcp") {
+      const { auth, db } = createAuthFromEnv(authEnv);
+      const resource = `${env.BETTER_AUTH_URL.replace(/\/$/, "")}/mcp`;
+      const protectedFetch = requireMcpAuth(
+        auth,
+        async (req, claims) => {
+          const userId = String(claims.sub ?? "");
+          if (!userId) {
+            return new Response(JSON.stringify({ error: "invalid_token" }), {
+              status: 401,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          // The token proves who is calling. The name and email come
+          // from D1, not from the token, so a stale claim can never
+          // invent a person.
+          const userRow = await db
+            .selectFrom("user")
+            .select(["name", "email"])
+            .where("id", "=", userId)
+            .executeTakeFirst();
+
+          // Resolve the tenant context for THIS request: membership
+          // and role re-read from D1, tier from the tenants table.
+          // A removed member is refused here, before any tool runs.
+          const store = createMembershipStore(db);
+          let tenant: TenantContext;
+          try {
+            tenant = await resolveTenantContext(
+              store,
+              { userId },
+              {
+                name: String(userRow?.name ?? ""),
+                email: String(userRow?.email ?? ""),
+              }
+            );
+          } catch (error) {
+            if (error instanceof TenantAccessError) {
+              return new Response(
+                JSON.stringify({ error: "access_denied", error_description: error.message }),
+                { status: 403, headers: { "content-type": "application/json" } }
+              );
+            }
+            throw error;
+          }
+
+          // Route the tenant to its database. If the binding for its
+          // tier is not configured, say so plainly instead of failing
+          // later inside a tool call.
+          let data: TenantDataLayer;
+          try {
+            data = createTenantDataLayer(tenant, poolsFromEnv(env as unknown as TenantEnv));
+          } catch (error) {
+            return new Response(
+              JSON.stringify({
+                error: "server_error",
+                error_description: error instanceof Error ? error.message : String(error),
+              }),
+              { status: 500, headers: { "content-type": "application/json" } }
+            );
+          }
+
+          // The settings cache: Workers KV in production; a
+          // per-request in-memory map when the binding is absent
+          // (local dev), which behaves as "always a miss" and still
+          // exercises the same key and invalidation logic.
+          const kv = (env as unknown as { SETTINGS_CACHE?: KVNamespace }).SETTINGS_CACHE;
+          const settings = createSettingsService({
+            data,
+            cache: kv ? kvSettingsCache(kv) : memorySettingsCache(),
+          });
+
+          // Search by meaning: the SQL store over the routed
+          // database, embedded by Workers AI through the AI binding
+          // (or the deterministic test embedder when EMBEDDER=test).
+          const playbook = createPlaybookService({ data });
+
+          const retrieval = createRetrievalService({
+            store: sqlRetrievalStore(data),
+            embedder: embedderFromEnv(env as unknown as EmbedderEnv),
+          });
+
+          const handler = createMcpHandler(
+            () => buildServer(tenant, { data, db, store, settings, retrieval, playbook }),
+            {
+              route: "/mcp",
+              legacy: "reject",
+              authContext: {
+                props: { userId, orgId: tenant.orgId, role: tenant.role, tier: tenant.tier },
+              },
+            }
+          );
+          return handler(req, env, ctx);
+        },
+        { resource }
+      );
+      return protectedFetch(request);
+    }
+
+    return new Response("Not found", { status: 404 });
+  },
+};
+
+// Exported for the local test harness only (the MCP server over
+// local databases). The live Worker never imports this name.
+export { buildServer };

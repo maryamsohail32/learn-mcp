@@ -1,0 +1,8 @@
+1. Discounts: sales staff may offer a discount of up to 10 percent on an order without approval. A discount above 10 percent needs manager approval, and no discount may ever exceed 15 percent.
+2. New customers: a new customer's first order may receive at most 5 percent discount, and the first order must be paid in advance.
+3. Returns: unopened and sealed items may be returned within 14 days for a full refund with the invoice.
+4. Opened items: opened food items cannot be returned unless they are damaged or expired. Opened non-food items may be exchanged within 7 days.
+5. Credit: regular customers with three paid orders may buy on 30 days credit. A customer with an overdue payment gets no further credit until the balance is cleared.
+6. Delivery: delivery is free on orders above 20,000 PKR inside Karachi and arrives within two working days. Smaller orders carry a 500 PKR delivery charge.
+7. Prices: a quoted price stays valid for 7 days. After that, the current catalog price applies.
+8. Damaged goods: damaged or expired goods reported within 48 hours of delivery are replaced free of charge.
