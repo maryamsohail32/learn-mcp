@@ -128,12 +128,11 @@ layer behind the draft tools in the observability suite.
 - [x] Connecting Claude took retries again, the same
       could-not-finish-connecting behaviour as step 16,
       then it connected and every prompt ran.
-- [ ] Cloudflare dashboard Workers Logs check: not done, to
-      protect defence recording time. The structured
-      tool_call log lines are proven by the observability
-      suite locally; dashboard viewing is not claimed.
-- [ ] CI workflow copy to .github/workflows: not copied
-      yet, recorded honestly.
+- [x] Cloudflare dashboard Workers Logs checked 12 Dec 2026:
+      Workers Logs and Traces enabled, tool_call search
+      showed 20 success events and 0 errors from the manual
+      eval runs. Screenshot in the step 18 folder.
+- [x] CI workflow copied to .github/workflows/step17-tests.yml on 12 Dec 2026.
 - [x] Screenshots saved: claude.png (orders table widget)
       and chatgpt.png (orders table widget) in the step
       folder; screenshots folder holds the Claude sales
