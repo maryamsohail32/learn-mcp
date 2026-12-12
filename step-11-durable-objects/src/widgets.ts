@@ -1,0 +1,71 @@
+// Step 09: MCP Apps widgets.
+//
+// Three fixed React screens, registered as ui:// resources and
+// linked from tools through _meta.ui.resourceUri:
+// - list_orders        -> OrdersTable (paging calls list_orders back)
+// - get_sales_summary  -> SalesChart
+// - open_order_form    -> OrderForm (submit calls create_order back)
+//
+// The model picks the screen by picking the tool; the widget only
+// renders the tool result the host pipes into its sandboxed iframe.
+// Hosts without the apps surface ignore _meta.ui and show the tool's
+// text answer, so every tool still returns a full text result.
+//
+// Tenant isolation does not change: widget data comes from the same
+// tenant-scoped tools, and a widget calling a tool back through the
+// host lands on this server with the same verified token, so the
+// company is re-resolved and re-checked on that call too. No widget
+// and no tool accepts an org_id or user_id.
+import type { McpServer } from "@modelcontextprotocol/server";
+import {
+  ORDERS_TABLE_HTML,
+  SALES_CHART_HTML,
+  ORDER_FORM_HTML,
+} from "./widgets.generated";
+
+// The MCP Apps resource mime type: how the host knows to render the
+// resource as an interactive iframe instead of displaying its source.
+export const WIDGET_MIME_TYPE = "text/html;profile=mcp-app";
+
+export const ORDERS_TABLE_URI = "ui://widgets/orders-table.html";
+export const SALES_CHART_URI = "ui://widgets/sales-chart.html";
+export const ORDER_FORM_URI = "ui://widgets/order-form.html";
+
+export function registerWidgets(server: McpServer): void {
+  server.registerResource(
+    "Orders table",
+    ORDERS_TABLE_URI,
+    {
+      title: "Orders table",
+      description: "Interactive table of your company's orders, with paging.",
+      mimeType: WIDGET_MIME_TYPE,
+    },
+    async () => ({
+      contents: [{ uri: ORDERS_TABLE_URI, mimeType: WIDGET_MIME_TYPE, text: ORDERS_TABLE_HTML }],
+    })
+  );
+  server.registerResource(
+    "Sales chart",
+    SALES_CHART_URI,
+    {
+      title: "Sales chart",
+      description: "Bar chart of your company's sales summary.",
+      mimeType: WIDGET_MIME_TYPE,
+    },
+    async () => ({
+      contents: [{ uri: SALES_CHART_URI, mimeType: WIDGET_MIME_TYPE, text: SALES_CHART_HTML }],
+    })
+  );
+  server.registerResource(
+    "Order form",
+    ORDER_FORM_URI,
+    {
+      title: "Order form",
+      description: "Form to create an order for one of your company's customers.",
+      mimeType: WIDGET_MIME_TYPE,
+    },
+    async () => ({
+      contents: [{ uri: ORDER_FORM_URI, mimeType: WIDGET_MIME_TYPE, text: ORDER_FORM_HTML }],
+    })
+  );
+}
