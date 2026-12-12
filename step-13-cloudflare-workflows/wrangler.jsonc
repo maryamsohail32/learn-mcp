@@ -1,0 +1,125 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"compatibility_date": "2026-11-29",
+	// The pg driver needs Node built-ins (net, crypto, events), so the
+	// Worker runs with nodejs_compat. Without this flag the deploy
+	// fails when it tries to bundle pg.
+	"compatibility_flags": ["nodejs_compat"],
+	// Step 13 reuses the step 07 to 12 infrastructure on purpose: the
+	// same D1 auth database (same accounts and companies), the same
+	// two Hyperdrive configs (same shared and enterprise Neon
+	// databases), and the same settings KV. Migration 0010 adds one
+	// new table, reports, that earlier step servers never read, so
+	// the live step 07 to 12 servers keep working on these
+	// databases while step 13 is graded beside them. No Neon
+	// branch: a branch would need its own Hyperdrive configs,
+	// connector role and seeding checks, and would protect against
+	// a risk an additive migration does not create.
+	// Because the auth database is shared, BETTER_AUTH_SECRET must be
+	// the SAME value as steps 07 to 12: its stored private key is
+	// encrypted with that secret, and a fresh one breaks sign-in.
+	"d1_databases": [
+		{
+			"binding": "AUTH_DB",
+			"database_id": "e3133251-aa9e-464f-935a-3779e70397ce",
+			"database_name": "learn-mcp-step-07-auth"
+		}
+	],
+	// Hyperdrive, twice, as in step 07: HYPERDRIVE is the shared Neon
+	// database, HYPERDRIVE_ENTERPRISE is the dedicated enterprise
+	// database. Caching stays OFF for both: a cache that does not see
+	// the company setting could hand one company another company's
+	// rows (book lesson 19.9). That matters even more now that policy
+	// passages are searched through these connections.
+	"hyperdrive": [
+		{
+			"binding": "HYPERDRIVE",
+			"id": "ae4dbc30ec884fd0909396a24c187e1c"
+		},
+		{
+			"binding": "HYPERDRIVE_ENTERPRISE",
+			"id": "e1a28ce0bbee4d5ea7db211b8e6ea2b1"
+		}
+	],
+	// Workers KV: the company settings cache from step 07, keys built
+	// by tenantKey (org:<orgId>:settings).
+	"kv_namespaces": [
+		{
+			"binding": "SETTINGS_CACHE",
+			"id": "91f72d4bc10645f1bad7df37d758e0fd"
+		}
+	],
+	// Workers AI: the embeddings model @cf/baai/bge-m3 (1,024
+	// dimensions) is called through this binding. No API token is
+	// needed in the Worker, and no key is committed anywhere.
+	"ai": {
+		"binding": "AI"
+	},
+	// Durable Objects (step 11): one UserState object per signed-in
+	// user, named org:<orgId>:user:<userId> from the verified
+	// tenant context. It holds that user's draft order and
+	// write-tool rate counter with strong consistency, and its
+	// alarm clears a draft left untouched for 24 hours. The
+	// migration creates the class with SQLite storage; this Worker
+	// is new, so the tag starts at v1.
+	"durable_objects": {
+		"bindings": [
+			{
+				"name": "USER_STATE",
+				"class_name": "UserState"
+			}
+		]
+	},
+	"migrations": [
+		{
+			"tag": "v1",
+			"new_sqlite_classes": ["UserState"]
+		}
+	],
+	// Queues (step 12): bulk_import_orders is the producer on
+	// order-imports, and this same Worker's queue() handler is the
+	// consumer. Messages are batches of up to 50 CSV row numbers
+	// with the tenant envelope; the rows themselves live in Neon.
+	// max_retries 3, then the message moves to the dead-letter
+	// queue order-imports-dlq for inspection instead of being
+	// lost. Both queues must exist before deploy:
+	//   npx wrangler queues create order-imports
+	//   npx wrangler queues create order-imports-dlq
+	"queues": {
+		"producers": [
+			{
+				"binding": "ORDER_IMPORTS",
+				"queue": "order-imports"
+			}
+		],
+		"consumers": [
+			{
+				"queue": "order-imports",
+				"max_batch_size": 5,
+				"max_batch_timeout": 5,
+				"max_retries": 3,
+				"dead_letter_queue": "order-imports-dlq"
+			}
+		]
+	},
+	// Workflows (step 13): the generate-sales-report Workflow is
+	// defined in this same Worker (class GenerateSalesReportWorkflow
+	// in src/report-workflow.ts, exported from the entry point
+	// src/worker.ts) and bound as GENERATE_SALES_REPORT, so the
+	// start_sales_report tool can start a durable run and
+	// approve_report can send it the approval event. No queue or
+	// dashboard setup is needed before deploy: the binding creates
+	// the Workflow with the Worker.
+	"workflows": [
+		{
+			"name": "generate-sales-report",
+			"binding": "GENERATE_SALES_REPORT",
+			"class_name": "GenerateSalesReportWorkflow"
+		}
+	],
+	"main": "src/worker.ts",
+	"name": "learn-mcp-step-13",
+	"vars": {
+		"BETTER_AUTH_URL": "https://learn-mcp-step-13.maryamsohail.workers.dev"
+	}
+}
