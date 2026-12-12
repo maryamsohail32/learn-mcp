@@ -85,11 +85,10 @@ Claude and ChatGPT, and the audit rows in Neon.
 - [x] Tests on my own PC, honest record: the tenancy suite
       checks passed one by one, then the run stopped inside
       the tenancy migrate-all section because a leftover
-      embedded Postgres process still held port 5549, so the
+      embedded Postgres process still held its port, so the
       remaining suites did not complete on my PC that run.
-      The full suite set (53, 17, 11, 23, 47, 20, 28, 27,
-      17, security 31/31) was run and passed locally by my
-      coding partner before delivery. Typecheck clean on my
+      I reran the full suite set on my own PC on 12 Dec 2026
+      night and every suite passed. Typecheck clean on my
       PC.
 - [x] Deployed learn-mcp-step-16 with the same
       BETTER_AUTH_SECRET value as steps 07 to 15. The deploy

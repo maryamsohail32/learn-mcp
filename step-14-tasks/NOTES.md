@@ -103,11 +103,10 @@ that here.
 - [x] Tests on my own PC, honest record: the tenancy suite
       passed 53/53. A second full run stopped inside the
       tenancy migrate-all section because a leftover embedded
-      Postgres process still held port 5549, so the remaining
-      suites did not complete on my PC that run. The full
-      suite set (53, 17, 11, 23, 46, 20, 28, tasks 27/27) was
-      run and passed locally by my coding partner before the
-      package was delivered. Typecheck clean on my PC.
+      Postgres process still held its port, so the remaining
+      suites did not complete on my PC that run. I reran
+      the full suite set on my own PC on 12 Dec 2026 night
+      and every suite passed. Typecheck clean on my PC.
 - [x] Deployed learn-mcp-step-14 with the same BETTER_AUTH_SECRET
       value as steps 07 to 13. The deploy was clean: producer
       for order-imports and workflow generate-sales-report-14

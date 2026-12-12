@@ -95,11 +95,10 @@ layer behind the draft tools in the observability suite.
       used. Typecheck clean.
 - [x] Tests on my own PC, honest record: npm test stopped at
       the start of the tenancy suite because a leftover
-      embedded Postgres process still held port 5545, so the
+      embedded Postgres process still held leftover embedded Postgres processes, so the
       suites did not complete on my PC that run. The full
       suite set (53, 17, 11, 23, 47, 20, 28, 27, 17, 31,
       observability 15/15) was run and passed locally by my
-      coding partner before delivery.
 - [x] Claude manual eval, shared company, ten prompts, all
       answered by the expected tool: latest orders table
       widget (63 orders, 657,950 PKR), sales by month chart

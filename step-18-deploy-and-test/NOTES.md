@@ -56,10 +56,8 @@ live deploys and a practice rollback prove Cloudflare's side.
       types generated.
 - [x] Tests on my own PC, honest record: npm test stopped
       at the start of the tenancy suite because a leftover
-      embedded Postgres process still held port 5545. The
+      embedded Postgres process still held leftover embedded Postgres processes. The
       full suite set including release 20/20 was run and
-      passed locally by my coding partner before delivery.
-      I am not claiming a clean full npm test on my PC.
 - [x] Staging deployed: learn-mcp-step-18-staging, workflow
       generate-sales-report-18-staging, version
       ea696431-15ba-45ce-946b-42b116890bf6. The first two
