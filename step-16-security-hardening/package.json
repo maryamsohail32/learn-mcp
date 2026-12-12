@@ -1,0 +1,55 @@
+{
+  "dependencies": {
+    "@better-auth/cimd": "^1.7.29",
+    "@better-auth/cli": "^1.4.22",
+    "@better-auth/kysely-adapter": "^1.7.29",
+    "@better-auth/mcp": "^1.7.29",
+    "@better-auth/oauth-provider": "^1.7.29",
+    "@modelcontextprotocol/ext-apps": "^2.0.4",
+    "@modelcontextprotocol/server": "^2.4.0",
+    "@neondatabase/serverless": "^1.0.1",
+    "agents": "^0.34.1",
+    "better-auth": "^1.7.29",
+    "kysely": "^0.28.20",
+    "kysely-d1": "^0.4.0",
+    "pg": "^8.16.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "4.5.4"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@types/node": "^26.6.11",
+    "@types/pg": "^8.15.6",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "embedded-postgres": "^19.0.0-beta.20",
+    "esbuild": "^0.28.2",
+    "pg-mem": "^3.0.5",
+    "tsx": "^4.20.6",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.169.1"
+  },
+  "name": "learn-mcp-step-16",
+  "overrides": {
+    "zod": "4.5.4"
+  },
+  "private": true,
+  "scripts": {
+    "db:generate": "better-auth generate --config ./auth.cli.ts --output ./db/schema.sql",
+    "db:migrate": "tsx scripts/migrate.ts",
+    "db:migrate:all": "tsx scripts/migrate-all.ts",
+    "db:migrate:auth": "wrangler d1 execute learn-mcp-step-07-auth --remote --file ./db/d1/0001_auth.sql",
+    "db:migrate:auth:local": "wrangler d1 execute learn-mcp-step-07-auth --local --file ./db/d1/0001_auth.sql",
+    "db:seed": "tsx scripts/seed-my-company.ts",
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev",
+    "test": "tsx tests/tenancy/run.ts && tsx tests/retrieval/run.ts && tsx tests/widgets/run.ts && tsx tests/skills/run.ts && tsx tests/user-state/run.ts && tsx tests/queues/run.ts && tsx tests/workflows/run.ts && tsx tests/tasks/run.ts && tsx tests/events/run.ts && tsx tests/security/run.ts",
+    "typecheck": "wrangler types && tsc",
+    "eval:retrieval": "tsx scripts/eval-retrieval.ts",
+    "embed": "tsx scripts/embed.ts",
+    "build:widgets": "node scripts/build-widgets.mjs"
+  },
+  "type": "module",
+  "version": "1.0.0"
+}
