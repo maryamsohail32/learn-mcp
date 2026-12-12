@@ -1,0 +1,105 @@
+{
+  "description": "20 realistic dashboard prompts with expected view. Free deterministic eval: scripts/eval-dashboard.ts checks the server intent mapping. Real model choice is recorded manually in Claude and ChatGPT.",
+  "prompts": [
+    {
+      "id": 1,
+      "prompt": "How did we do overall?",
+      "expected_view": "overview"
+    },
+    {
+      "id": 2,
+      "prompt": "Show me the sales dashboard",
+      "expected_view": "overview"
+    },
+    {
+      "id": 3,
+      "prompt": "Monthly sales review dashboard",
+      "expected_view": "overview"
+    },
+    {
+      "id": 4,
+      "prompt": "How did we do last quarter?",
+      "expected_view": "last_quarter"
+    },
+    {
+      "id": 5,
+      "prompt": "Last three months of sales",
+      "expected_view": "last_quarter"
+    },
+    {
+      "id": 6,
+      "prompt": "Quarter performance please",
+      "expected_view": "last_quarter"
+    },
+    {
+      "id": 7,
+      "prompt": "Show me next quarter's sales forecast",
+      "expected_view": "forecast"
+    },
+    {
+      "id": 8,
+      "prompt": "Predict next month revenue",
+      "expected_view": "forecast"
+    },
+    {
+      "id": 9,
+      "prompt": "Are sales growing or falling?",
+      "expected_view": "forecast"
+    },
+    {
+      "id": 10,
+      "prompt": "Sales trend and future outlook",
+      "expected_view": "forecast"
+    },
+    {
+      "id": 11,
+      "prompt": "Who are our best customers?",
+      "expected_view": "top_customers"
+    },
+    {
+      "id": 12,
+      "prompt": "Top buyers this year",
+      "expected_view": "top_customers"
+    },
+    {
+      "id": 13,
+      "prompt": "Which client spends most?",
+      "expected_view": "top_customers"
+    },
+    {
+      "id": 14,
+      "prompt": "Which products earn the most?",
+      "expected_view": "top_products"
+    },
+    {
+      "id": 15,
+      "prompt": "Best selling items",
+      "expected_view": "top_products"
+    },
+    {
+      "id": 16,
+      "prompt": "Top product revenue",
+      "expected_view": "top_products"
+    },
+    {
+      "id": 17,
+      "prompt": "What orders came in recently?",
+      "expected_view": "recent_orders"
+    },
+    {
+      "id": 18,
+      "prompt": "Latest sales activity",
+      "expected_view": "recent_orders"
+    },
+    {
+      "id": 19,
+      "prompt": "Recent orders dashboard",
+      "expected_view": "recent_orders"
+    },
+    {
+      "id": 20,
+      "prompt": "Give me an overview dashboard",
+      "expected_view": "overview"
+    }
+  ]
+}
