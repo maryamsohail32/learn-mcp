@@ -1,0 +1,31 @@
+# Step 17 CI: run every suite and both free evals on each push.
+# To activate, copy this file to .github/workflows/step17-tests.yml
+# in the repository root (GitHub only runs workflows from there).
+# It needs no secrets: the suites use embedded Postgres and the
+# evals are deterministic, so CI never calls a paid API.
+name: step-17 tests and evals
+on:
+  push:
+    paths:
+      - "step-17-testing-and-observability/**"
+      - ".github/workflows/step17-tests.yml"
+  pull_request:
+    paths:
+      - "step-17-testing-and-observability/**"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: step-17-testing-and-observability
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: step-17-testing-and-observability/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run evals
