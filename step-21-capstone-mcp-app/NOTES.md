@@ -182,3 +182,21 @@ tiers is near zero until usage grows.
 - [x] CLIENT.md try-out done, feedback recorded there.
 - [ ] Defence and demo videos: links at the top after upload.
 - [ ] Form updated: last step 21, live URL above.
+
+
+## How to read this fork
+
+This repository is my completed fork of the CCDV-F bootcamp (Part I), not the
+upstream course material. The root README and each step's README are the
+bootcamp's instructions; my work lives inside the step folders, and this
+capstone folder is the finished product: Stockroom Inventory, a multi-tenant
+remote MCP app for Claude and ChatGPT on Cloudflare Workers, Neon, and
+Better Auth.
+
+- To see the product, start with the live MCP URL at the top of this file,
+  then CLIENT.md for the client story and CROSS_CLIENT_TEST_PLAN.md for how
+  it was checked in both clients.
+- To see the engineering, read the architecture above, then SECURITY.md,
+  TENANCY.md, TESTING.md, and OBSERVABILITY.md in this folder.
+- Earlier step folders (step-01 to step-20) show the same server growing one
+  capability at a time, from a first remote tool to billing and distribution.
